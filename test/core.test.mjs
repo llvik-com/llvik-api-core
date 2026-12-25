@@ -69,3 +69,19 @@ test('keep binary inputs intact and serialize JSON once', () => {
     assert.equal(serializeBody(data), data)
   assert.equal(serializeBody({ a: 1 }), '{"a":1}')
 })
+
+test('the published runtime is limited to contract handling', async () => {
+  const manifest = JSON.parse(await readFile('package.json', 'utf8'))
+  assert.deepEqual(Object.keys(manifest.dependencies ?? {}), [])
+  for (const file of manifest.files.filter((file) => file.endsWith('.js'))) {
+    const source = await readFile(file, 'utf8')
+    assert.doesNotMatch(
+      source,
+      /\b(fetch|XMLHttpRequest|WebSocket|document|localStorage|sessionStorage|process)\b/,
+    )
+    assert.doesNotMatch(
+      source,
+      /Bearer |Authorization|Set-Cookie|\/v1\/session|llvik_sa_/i,
+    )
+  }
+})

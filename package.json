@@ -1,6 +1,6 @@
 {
   "name": "@llvik/api-core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "OpenAPI types, operation paths and media types for the Llvik Mac management API.",
   "keywords": [
     "llvik",
