@@ -1,0 +1,109 @@
+name: Publish API core to npm
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'llvik-com/llvik-api-core' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      sha512: ${{ steps.pack.outputs.sha512 }}
+      version: ${{ steps.pack.outputs.version }}
+      archive: ${{ steps.pack.outputs.archive }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Require a commit from main
+        run: git merge-base --is-ancestor HEAD origin/main
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
+      - id: pack
+        run: npm run check:package
+      - run: npm publish "${{ steps.pack.outputs.archive }}" --ignore-scripts --access public --dry-run
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-core
+          path: ${{ steps.pack.outputs.archive }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: package
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'llvik-com/llvik-api-core'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: npm
+    concurrency: npm-llvik-api-core
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-core
+      - name: Check the archive and publish with npm trusted publishing
+        env:
+          ARCHIVE: ${{ needs.package.outputs.archive }}
+          SHA512: ${{ needs.package.outputs.sha512 }}
+        run: |
+          echo "$SHA512  $ARCHIVE" | sha512sum --check --strict -
+          npm publish "./$ARCHIVE" --access public --ignore-scripts --provenance
+
+  verify:
+    needs: [package, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install from the public registry and compare integrity
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+          SHA512: ${{ needs.package.outputs.sha512 }}
+        run: |
+          echo '{"name":"verify-sdk","private":true,"type":"module"}' > package.json
+          for i in {1..20}; do
+            echo "Checking registry availability ($i/20)"
+            if npm install --save-exact --ignore-scripts --no-fund --no-audit --fetch-retries=0 --prefer-online "@llvik/api-core@$VERSION"; then break; fi
+            if [ "$i" -eq 20 ]; then exit 1; fi
+            sleep 12
+          done
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { readFileSync } from 'node:fs'
+          import { prepareOperation } from '@llvik/api-core'
+          const installed = JSON.parse(readFileSync('package-lock.json')).packages['node_modules/@llvik/api-core']
+          assert.equal(installed.version, process.env.VERSION)
+          assert.equal(installed.integrity, 'sha512-' + Buffer.from(process.env.SHA512,'hex').toString('base64'))
+          assert.equal(typeof prepareOperation, 'function')
+          const contract = new URL(import.meta.resolve('@llvik/api-core/openapi.yaml'))
+          assert.match(readFileSync(contract, 'utf8'), /^openapi: 3[.]1/m)
+          NODE
+      - name: Verify registry signatures and provenance
+        run: |
+          for _ in {1..6}; do
+            if npm audit signatures; then exit 0; fi
+            sleep 10
+          done
+          exit 1

@@ -1,0 +1,1255 @@
+openapi: 3.1.0
+info:
+  title: Llvik 客户开放 API
+  version: 0.2.0
+  description: 客户端使用租户所属区域的 API 地址，访问范围由服务账号权限决定。
+security:
+  - ServiceAccountToken: []
+paths:
+  /v1/devices:
+    get:
+      operationId: listDevices
+      summary: 查询设备清单
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: serial_number
+          in: query
+          description: 按完整序列号忽略大小写匹配。最多 128 个 UTF-16 单元，且须包含非空白字符。
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - name: device_group_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Id'
+        - name: enrollment_status
+          in: query
+          schema:
+            $ref: '#/components/schemas/EnrollmentStatus'
+      responses:
+        '200':
+          description: 已建立过 MDM 命令通道的设备及其当前纳管状态
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CursorPage'
+                  - type: object
+                    required: [items]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Device'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/devices/{device_id}:
+    parameters:
+      - $ref: '#/components/parameters/DeviceId'
+    get:
+      operationId: getDevice
+      summary: 查询设备详情
+      responses:
+        '200':
+          description: 设备详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/devices/{device_id}/recovery:
+    parameters:
+      - $ref: '#/components/parameters/DeviceId'
+    get:
+      operationId: getDeviceRecovery
+      summary: 查询当前纳管周期和最近一次回收
+      description: 需要 devices:read 权限，沿用设备组范围。只读，调用方应核对本次操作 ID、原注册 ID 和新注册 ID。此结果不能单独用于放行库存。
+      responses:
+        '200':
+          description: 查询时点的注册和回收状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceRecovery'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/configuration-profiles:
+    get:
+      operationId: listConfigurationProfiles
+      summary: 查询已发布的配置版本
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/PublishedVersions'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/software-packages:
+    get:
+      operationId: listSoftwarePackages
+      summary: 查询已发布的签名软件包版本
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/PublishedVersions'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/deployments:
+    post:
+      operationId: createDeployment
+      summary: 提交已发布版本的部署
+      description: 受理时保存版本及目标设备的快照。授权范围内的未就绪或不兼容设备按台报告结果。JSON 请求体最多 256 KiB。
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: 同一服务账号用同一键重复提交相同请求时，返回原部署 ID。键最多 160 个 UTF-16 单元。
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 160
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDeployment'
+      responses:
+        '202':
+          description: 已受理部署，可用部署 ID 查询进度
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deployment_id]
+                properties:
+                  deployment_id:
+                    $ref: '#/components/schemas/Id'
+        '403':
+          description: 提交权限不足，或目标范围超出服务账号的权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: 同一服务账号用相同的幂等键提交了不同内容
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/deployments/{deployment_id}:
+    parameters:
+      - $ref: '#/components/parameters/DeploymentId'
+    get:
+      operationId: getDeployment
+      summary: 查询部署总体进度
+      responses:
+        '200':
+          description: 状态和完成时间对应整项部署，设备汇总仅包括调用者有权查看的目标
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deployment'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/deployments/{deployment_id}/devices:
+    parameters:
+      - $ref: '#/components/parameters/DeploymentId'
+    get:
+      operationId: listDeploymentDevices
+      summary: 查询逐台设备的部署结果
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 调用者有权查看的设备结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/CursorPage'
+                  - type: object
+                    required: [items]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/DeploymentDevice'
+        default:
+          $ref: '#/components/responses/Error'
+  # BEGIN generated management paths
+  /v1/organizations/{organization_id}/overview:
+    get:
+      operationId: "organizationOverview"
+      summary: "组织概览"
+      description: "inventory:read"
+      x-llvik-scope: "inventory:read"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices:
+    get:
+      operationId: "organizationDevices"
+      summary: "查询设备与待纳管设备"
+      description: "inventory:read"
+      x-llvik-scope: "inventory:read"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"serial","required":false,"schema":{"type":"string"}},{"in":"query","name":"state","required":false,"schema":{"type":"string"}},{"in":"query","name":"group","required":false,"schema":{"type":"string"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"devices":{"type":"array","items":{"type":"object","additionalProperties":true,"properties":{"device_id":{"type":"string","format":"uuid"},"serial_number":{"type":"string"},"model":{"type":["string","null"]},"os_version":{"type":["string","null"]},"ade_assigned":{"type":"boolean"},"last_seen_at":{"type":["string","null"]},"enrollment_status":{"type":"string"}},"required":["device_id","serial_number","model","os_version","ade_assigned","last_seen_at","enrollment_status"]}},"next_cursor":{"type":["string","null"]}},"required":["devices","next_cursor"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/device-groups:
+    get:
+      operationId: "availableGroups"
+      summary: "可选设备组（至多 100 项）"
+      description: "inventory:read"
+      x-llvik-scope: "inventory:read"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"groups":{"type":"array","items":{"type":"object","additionalProperties":true,"properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string"}},"required":["id","name"]}}},"required":["groups"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}:
+    get:
+      operationId: "deviceDetail"
+      summary: "设备详情、命令与回收状态"
+      description: "inventory:read"
+      x-llvik-scope: "inventory:read"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/inventory-refresh:
+    post:
+      operationId: "refreshInventory"
+      summary: "刷新设备清单"
+      description: "inventory:refresh"
+      x-llvik-scope: "inventory:refresh"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001"}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/mac:
+    get:
+      operationId: "macContext"
+      summary: "Mac 管理权限、通道与操作记录"
+      description: "mac:manage"
+      x-llvik-scope: "mac:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    post:
+      operationId: "manageMac"
+      summary: "MDM 命令、DDM 发布、回执与状态报告"
+      description: "mac:manage · prepare 配置下次注册的权限。command 使用 name 和 fields，publish 使用 declarations 与当前 revision。查询使用 reference。 · prepare command publish documents receipt report"
+      x-llvik-scope: "mac:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"action":{"type":"string","enum":["prepare","command","publish","documents","receipt","report"]},"enrollment_id":{"type":["string","null"],"format":"uuid"},"serial_number":{"type":"string"},"confirmed":{"type":"boolean"},"request_id":{"type":"string","format":"uuid"},"channel":{"type":"string"},"name":{"type":"string"},"fields":{"type":"object","additionalProperties":true,"properties":{}},"revision":{"type":["string","null"]},"declarations":{"type":"array","items":{}},"reference":{"type":"string","format":"uuid"},"enabled":{"type":"boolean"}},"required":["action"]},"examples":{"example1":{"value":{"action":"command","enrollment_id":"00000000-0000-4000-8000-000000000001","serial_number":"SERIAL","confirmed":false,"request_id":"00000000-0000-4000-8000-000000000001","channel":"device","name":"ProfileList","fields":{}}},"example2":{"value":{"action":"publish","enrollment_id":"00000000-0000-4000-8000-000000000001","serial_number":"SERIAL","confirmed":false,"channel":"device","request_id":"00000000-0000-4000-8000-000000000001","revision":null,"declarations":[]}},"example3":{"value":{"action":"receipt","enrollment_id":"00000000-0000-4000-8000-000000000001","serial_number":"SERIAL","confirmed":false,"channel":"device","request_id":"00000000-0000-4000-8000-000000000001","reference":"00000000-0000-4000-8000-000000000001"}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/blueprints:
+    post:
+      operationId: "manageBlueprints"
+      summary: "设备与用户蓝图、版本、分配和 Apple 关联"
+      description: "blueprints:manage · source 取 llvik 或 apple。设备和用户共用 kind 字段。下发前读取 targets，提交 id、revision、device、enrollment、serial、channel、expected 和 confirmed。 · list get create update delete targets apply withdraw links catalog add remove"
+      x-llvik-scope: "blueprints:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"source":{"type":"string","enum":["llvik","apple"]},"action":{"type":"string","enum":["list","get","create","update","delete","targets","apply","withdraw","links","catalog","add","remove"]},"kind":{"type":"string","enum":["device","user"]},"name":{"type":"string"},"declarations":{"type":"array","items":{}},"id":{"type":"string"},"revision":{"type":"string","format":"uuid"},"device":{"type":"string","format":"uuid"},"enrollment":{"type":"string","format":"uuid"},"serial":{"type":"string"},"channel":{"type":"string"},"expected":{"type":["string","null"]},"confirmed":{"type":"boolean"},"description":{"type":"string"},"cursor":{"type":"string"},"search":{"type":"string"},"account":{"type":"string"},"relation":{"type":"string"},"snapshot":{"type":"string"},"replace":{"type":"boolean"},"ids":{"type":"array","items":{"type":"string"}}},"required":["action","source"]},"examples":{"example1":{"value":{"source":"llvik","action":"list"}},"example2":{"value":{"source":"llvik","action":"create","kind":"device","name":"Mac","declarations":[]}},"example3":{"value":{"source":"llvik","action":"get","id":"00000000-0000-4000-8000-000000000001"}},"example4":{"value":{"source":"llvik","action":"apply","id":"00000000-0000-4000-8000-000000000001","revision":"00000000-0000-4000-8000-000000000001","device":"00000000-0000-4000-8000-000000000001","enrollment":"00000000-0000-4000-8000-000000000001","serial":"SERIAL","channel":"device","expected":null,"confirmed":false}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/operations:
+    post:
+      operationId: "organizationOperations"
+      summary: "智能组、任务、工作流、健康、告警、安全策略与组织设置"
+      description: "operations:manage · save 的 kind 为 group、policy、alert 或 workflow。修改须提交 id、revision 和 confirmed。运行先 preview，再用 token 与唯一 request 启动 launch。 · overview health jobs incidents audit save delete preview launch cancel retry continue fix scan ack settings"
+      x-llvik-scope: "operations:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"action":{"type":"string","enum":["overview","health","jobs","incidents","audit","save","delete","preview","launch","cancel","retry","continue","fix","scan","ack","settings"]},"kind":{"type":"string"},"page":{"type":"integer"},"state":{"type":"string"},"name":{"type":"string"},"config":{"type":"object","additionalProperties":true},"enabled":{"type":"boolean"},"confirmed":{"type":"boolean"},"id":{"type":"string","format":"uuid"},"revision":{"type":"string","format":"uuid"},"device":{"type":"string","format":"uuid"},"request":{"type":"string","format":"uuid"},"token":{"type":"string"},"offline_minutes":{"type":"number"},"interval_minutes":{"type":"number"},"timeout_hours":{"type":"number"},"target":{"type":"string"},"group":{"type":"string","format":"uuid"},"enrollment":{"type":"string","format":"uuid"},"search":{"type":"string"},"job":{"type":"string","format":"uuid"}},"required":["action"]},"examples":{"example1":{"value":{"action":"overview"}},"example2":{"value":{"action":"jobs","kind":"workflow","page":0}},"example3":{"value":{"action":"health","state":"unhealthy"}},"example4":{"value":{"action":"incidents","state":"open"}},"example5":{"value":{"action":"save","kind":"group","name":"Mac","config":{"state":"managed"},"enabled":true,"confirmed":false}},"example6":{"value":{"action":"save","kind":"workflow","name":"Inventory","config":{"trigger":"manual","steps":[{"op":"refresh"},{"op":"review"}]},"enabled":true,"confirmed":false}},"example7":{"value":{"action":"save","kind":"policy","name":"Baseline","config":{"minOS":"15"},"enabled":true,"confirmed":false}},"example8":{"value":{"action":"save","kind":"alert","name":"Offline","config":{"condition":"offline"},"enabled":true,"confirmed":false}},"example9":{"value":{"action":"preview","id":"00000000-0000-4000-8000-000000000001","revision":"00000000-0000-4000-8000-000000000001","device":"00000000-0000-4000-8000-000000000001"}},"example10":{"value":{"action":"launch","id":"00000000-0000-4000-8000-000000000001","revision":"00000000-0000-4000-8000-000000000001","device":"00000000-0000-4000-8000-000000000001","request":"00000000-0000-4000-8000-000000000001","token":"","confirmed":false}},"example11":{"value":{"action":"ack","id":"00000000-0000-4000-8000-000000000001","confirmed":false}},"example12":{"value":{"action":"settings","name":"Mac","revision":"00000000-0000-4000-8000-000000000001","offline_minutes":60,"interval_minutes":10,"timeout_hours":48,"confirmed":false}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/system-updates:
+    get:
+      operationId: "updateStatus"
+      summary: "查询更新状态与可用版本"
+      description: "updates:manage"
+      x-llvik-scope: "updates:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    post:
+      operationId: "scheduleUpdate"
+      summary: "安排 macOS 更新"
+      description: "updates:manage"
+      x-llvik-scope: "updates:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"},"serial_number":{"type":"string"},"confirmed":{"type":"boolean"},"request_id":{"type":"string","format":"uuid"},"os_version":{"type":"string"},"build_version":{"type":"string"},"target_local_time":{"type":"string"}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001","serial_number":"SERIAL","confirmed":false,"request_id":"00000000-0000-4000-8000-000000000001","os_version":"","build_version":"","target_local_time":""}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/system-updates/{update_id}:
+    get:
+      operationId: "updateDetail"
+      summary: "查询系统更新任务"
+      description: "updates:manage"
+      x-llvik-scope: "updates:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"update_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/recovery:
+    post:
+      operationId: "startPreflight"
+      summary: "启动回收预检"
+      description: "recovery:manage"
+      x-llvik-scope: "recovery:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"},"request_id":{"type":"string","format":"uuid"}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001","request_id":"00000000-0000-4000-8000-000000000001"}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/recovery/{preflight_id}:
+    get:
+      operationId: "readPreflight"
+      summary: "查询回收预检"
+      description: "recovery:manage"
+      x-llvik-scope: "recovery:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"preflight_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/recovery/{preflight_id}/confirm:
+    post:
+      operationId: "confirmPreflight"
+      summary: "确认回收预检"
+      description: "recovery:manage"
+      x-llvik-scope: "recovery:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"preflight_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"serial_number":{"type":"string"},"confirmed":{"type":"boolean"},"activation_lock":{"type":"object","additionalProperties":true,"properties":{"source":{"type":"string"},"status":{"type":"string"}}}}},"examples":{"example1":{"value":{"serial_number":"SERIAL","confirmed":false,"activation_lock":{"source":"apple_business_manual","status":"disabled"}}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/recovery/{preflight_id}/execution:
+    get:
+      operationId: "recoveryExecution"
+      summary: "回收执行与恢复状态"
+      description: "recovery:manage"
+      x-llvik-scope: "recovery:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"preflight_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/recovery/{preflight_id}/execute:
+    post:
+      operationId: "executeRecovery"
+      summary: "执行已审批的回收与抹除"
+      description: "recovery:manage"
+      x-llvik-scope: "recovery:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"preflight_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"},"serial_number":{"type":"string"},"execute":{"type":"boolean"}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001","serial_number":"SERIAL","execute":false}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/recovery/{preflight_id}/manual-verification:
+    post:
+      operationId: "verifyRecovery"
+      summary: "提交现场复核"
+      description: "recovery:manage"
+      x-llvik-scope: "recovery:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"preflight_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"},"serial_number":{"type":"string"},"confirmed":{"type":"boolean"},"source":{"type":"string"},"reference":{"type":"string"},"expected_generation":{"type":"integer","minimum":0,"maximum":2147483646}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001","serial_number":"SERIAL","confirmed":false,"source":"onsite_verified_setup_assistant","reference":"","expected_generation":0}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/recovery/{preflight_id}/activation-lock:
+    post:
+      operationId: "lookupActivationLock"
+      summary: "核对激活锁"
+      description: "recovery:manage"
+      x-llvik-scope: "recovery:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"preflight_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/recovery/{preflight_id}/resolve-lock:
+    post:
+      operationId: "resolveActivationLock"
+      summary: "处理激活锁"
+      description: "recovery:manage"
+      x-llvik-scope: "recovery:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"preflight_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"},"serial_number":{"type":"string"},"resolve":{"type":"boolean"}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001","serial_number":"SERIAL","resolve":false}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/laps-policy:
+    get:
+      operationId: "getLapsPolicy"
+      summary: "本地管理员密码轮换策略"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    put:
+      operationId: "updateLapsPolicy"
+      summary: "设置密码轮换周期"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"interval_days":{"type":"number"}}},"examples":{"example1":{"value":{"interval_days":30}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/laps:
+    get:
+      operationId: "getLaps"
+      summary: "查询本地管理员密码状态"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/laps/reveal:
+    post:
+      operationId: "revealLaps"
+      summary: "查看本地管理员密码"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001"}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/filevault:
+    get:
+      operationId: "getFileVault"
+      summary: "查询FileVault状态"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/filevault/collect:
+    post:
+      operationId: "collectFileVault"
+      summary: "采集FileVault"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001"}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/bypass-code:
+    get:
+      operationId: "getBypassCode"
+      summary: "查询激活锁绕过码状态"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/bypass-code/collect:
+    post:
+      operationId: "collectBypassCode"
+      summary: "采集激活锁绕过码"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001"}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/bypass-code/reveal:
+    post:
+      operationId: "revealBypassCode"
+      summary: "查看激活锁绕过码"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/laps/rotate:
+    post:
+      operationId: "rotateLaps"
+      summary: "立即轮换本地管理员密码"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001"}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/filevault/export:
+    post:
+      operationId: "exportFileVault"
+      summary: "导出 FileVault 密钥托管记录"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"},"command_id":{"type":"string","format":"uuid"}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001","command_id":"00000000-0000-4000-8000-000000000001"}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/filevault/verify:
+    post:
+      operationId: "verifyFileVault"
+      summary: "验证 FileVault 恢复密钥"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"enrollment_id":{"type":"string","format":"uuid"},"command_id":{"type":"string","format":"uuid"},"verified":{"type":"boolean"}}},"examples":{"example1":{"value":{"enrollment_id":"00000000-0000-4000-8000-000000000001","command_id":"00000000-0000-4000-8000-000000000001","verified":false}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/devices/{device_id}/filevault/rotation:
+    get:
+      operationId: "fileVaultPolicy"
+      summary: "查看 FileVault 轮换策略"
+      description: "credentials:manage"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    post:
+      operationId: "rotateFileVault"
+      summary: "设置 FileVault 轮换策略"
+      description: "credentials:manage · prepare enable disable resolve"
+      x-llvik-scope: "credentials:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"device_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"action":{"type":"string","enum":["prepare","enable","disable","resolve"]},"enrollment_id":{"type":"string","format":"uuid"},"serial_number":{"type":"string"},"confirmed":{"type":"boolean"},"command_id":{"type":"string","format":"uuid"},"interval_days":{"type":"number"},"account_guid":{"type":"string","format":"uuid"},"unlock_user_confirmed":{"type":"boolean"},"certificate_der":{"type":"string"}},"required":["action"]},"examples":{"example1":{"value":{"action":"prepare","enrollment_id":"00000000-0000-4000-8000-000000000001","serial_number":"SERIAL","confirmed":false}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/configuration-profiles:
+    get:
+      operationId: "organizationProfiles"
+      summary: "已发布配置描述文件"
+      description: "releases:manage"
+      x-llvik-scope: "releases:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}},{"in":"query","name":"version_id","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    post:
+      operationId: "publishProfiles"
+      summary: "发布配置描述文件"
+      description: "releases:manage"
+      x-llvik-scope: "releases:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"name","required":true,"schema":{"type":"string"}},{"in":"query","name":"version","required":true,"schema":{"type":"string"}}]
+      requestBody: {"required":true,"content":{"application/x-apple-aspen-config":{"schema":{"type":"string","format":"binary"}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/software-packages:
+    get:
+      operationId: "organizationPackages"
+      summary: "已发布软件包"
+      description: "releases:manage"
+      x-llvik-scope: "releases:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}},{"in":"query","name":"version_id","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    post:
+      operationId: "publishPackages"
+      summary: "发布软件包"
+      description: "releases:manage · 先查询软件包列表。requires_proof 为 true 时必须附带签名验证凭据。只有 accepts_proof 或 requires_proof 为 true 时才可提供该请求头。"
+      x-llvik-scope: "releases:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"name","required":true,"schema":{"type":"string"}},{"in":"header","name":"X-Llvik-Package-Proof","required":false,"schema":{"type":"string"}}]
+      requestBody: {"required":true,"content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/deployments:
+    get:
+      operationId: "organizationDeployments"
+      summary: "组织部署记录"
+      description: "deployments:manage"
+      x-llvik-scope: "deployments:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    post:
+      operationId: "submitDeployment"
+      summary: "提交组织部署"
+      description: "deployments:manage"
+      x-llvik-scope: "deployments:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"header","name":"Idempotency-Key","required":true,"schema":{"type":"string"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"version_id":{"type":"string","format":"uuid"},"target":{"oneOf":[{"type":"object","additionalProperties":true,"properties":{"device_ids":{"type":"array","items":{"type":"string","format":"uuid"}}},"required":["device_ids"]},{"type":"object","additionalProperties":true,"properties":{"device_group_id":{"type":"string","format":"uuid"}},"required":["device_group_id"]}]}},"required":["target","version_id"]},"examples":{"example1":{"value":{"version_id":"00000000-0000-4000-8000-000000000001","target":{"device_ids":["00000000-0000-4000-8000-000000000001"]}}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"deployment_id":{"type":"string","format":"uuid"}},"required":["deployment_id"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/deployments/{deployment_id}:
+    get:
+      operationId: "organizationDeployment"
+      summary: "部署详情"
+      description: "deployments:manage"
+      x-llvik-scope: "deployments:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"deployment_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/deployments/{deployment_id}/devices:
+    get:
+      operationId: "deploymentResults"
+      summary: "部署逐台验证结果"
+      description: "deployments:manage"
+      x-llvik-scope: "deployments:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"deployment_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple:
+    get:
+      operationId: "appleSettings"
+      summary: "ADE 与 Apple 接入状态"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/exchange:
+    post:
+      operationId: "prepareAde"
+      summary: "生成 ADE 交换证书"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"rotate","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/token/{exchange_id}:
+    post:
+      operationId: "importAdeToken"
+      summary: "导入 ADE 服务器令牌"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"exchange_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/pkcs7-mime":{"schema":{"type":"string","format":"binary"}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/profiles:
+    get:
+      operationId: "adeProfiles"
+      summary: "自动注册模板"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/profiles/{profile_id}:
+    post:
+      operationId: "createAdeProfile"
+      summary: "创建注册模板"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"profile_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"name":{"type":"string"},"managed_admin":{}}},"examples":{"example1":{"value":{"name":"Mac","managed_admin":null}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/profiles/{profile_id}/assign:
+    post:
+      operationId: "assignAdeProfile"
+      summary: "分配注册模板"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"profile_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"serial_numbers":{"type":"array","items":{"type":"string"}}}},"examples":{"example1":{"value":{"serial_numbers":["SERIAL"]}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/apns:
+    get:
+      operationId: "apnsState"
+      summary: "推送证书与接入请求"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/apns/{request_id}/artifact:
+    get:
+      operationId: "downloadCsr"
+      summary: "下载已签名的推送证书申请"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"request_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/apns/{request_id}:
+    post:
+      operationId: "submitCsr"
+      summary: "APNs 提交 CSR"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"request_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/apns/{request_id}/certificate:
+    post:
+      operationId: "attachCertificate"
+      summary: "APNs 登记证书"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"request_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/apns/{request_id}/import:
+    post:
+      operationId: "importCertificate"
+      summary: "APNs 导入证书"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"request_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/apns/{request_id}/pair:
+    post:
+      operationId: "importPair"
+      summary: "APNs 导入加密证书对"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"request_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/apns/{request_id}/p12:
+    post:
+      operationId: "importP12"
+      summary: "APNs 导入加密 P12"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"request_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/apple/business:
+    get:
+      operationId: "appleBusinessStatus"
+      summary: "Apple 商务连接状态"
+      description: "apple:manage"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    post:
+      operationId: "manageAppleBusiness"
+      summary: "Apple 商务资源、迁移和事件管理"
+      description: "apple:manage · status connect disconnect devices servers audit webhooks subscribe webhook pause resume unsubscribe deliveries ping retry device server serials care lock assigned activity assign unassign migrate reschedule cancelMigration"
+      x-llvik-scope: "apple:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"action":{"type":"string","enum":["status","connect","disconnect","devices","servers","audit","webhooks","subscribe","webhook","pause","resume","unsubscribe","deliveries","ping","retry","device","server","serials","care","lock","assigned","activity","assign","unassign","migrate","reschedule","cancelMigration"]},"id":{"type":"string"},"server":{"type":"string"},"deadline":{"type":"string"},"cursor":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},"clientId":{"type":"string"},"keyId":{"type":"string"},"privateKeyPem":{"type":"string"}},"required":["action"]},"examples":{"example1":{"value":{"action":"devices"}},"example2":{"value":{"action":"device","id":"APPLE_DEVICE_ID"}},"example3":{"value":{"action":"servers"}},"example4":{"value":{"action":"webhooks"}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/settings/members:
+    get:
+      operationId: "members"
+      summary: "组织成员"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    post:
+      operationId: "saveMember"
+      summary: "添加或更新成员"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"subject":{"type":"string"},"role":{"type":"string"},"group_ids":{"type":"array","items":{"type":"string","format":"uuid"}},"can_recover":{"type":"boolean"},"can_view_bypass_code":{"type":"boolean"},"can_view_laps":{"type":"boolean"},"can_rotate_laps":{"type":"boolean"},"create_only":{"type":"boolean"}}},"examples":{"example1":{"value":{"subject":"","role":"operator","group_ids":[]}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/settings/members/{member_id}:
+    get:
+      operationId: "member"
+      summary: "成员详情"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"member_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    delete:
+      operationId: "removeMember"
+      summary: "撤销成员"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"member_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/settings/device-groups:
+    get:
+      operationId: "groups"
+      summary: "管理设备组"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    post:
+      operationId: "createGroup"
+      summary: "创建设备组"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"name":{"type":"string"},"device_ids":{"type":"array","items":{"type":"string","format":"uuid"}}}},"examples":{"example1":{"value":{"name":"Mac","device_ids":[]}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"id":{"type":"string","format":"uuid"}},"required":["id"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/settings/device-groups/{group_id}:
+    get:
+      operationId: "group"
+      summary: "设备组详情"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"group_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    put:
+      operationId: "updateGroup"
+      summary: "更新设备组"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"group_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"name":{"type":"string"},"device_ids":{"type":"array","items":{"type":"string","format":"uuid"}}}},"examples":{"example1":{"value":{"name":"Mac","device_ids":[]}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"id":{"type":"string","format":"uuid"}},"required":["id"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/settings/audit:
+    get:
+      operationId: "organizationAudit"
+      summary: "组织活动审计"
+      description: "logs:read"
+      x-llvik-scope: "logs:read"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/service-accounts:
+    get:
+      operationId: "serviceAccounts"
+      summary: "API 密钥列表"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    post:
+      operationId: "createServiceAccount"
+      summary: "创建 API 密钥"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"name":{"type":"string"},"scopes":{"type":"array","items":{"type":"string","enum":["devices:read","releases:read","deployments:write","deployments:read","inventory:read","inventory:refresh","mac:manage","credentials:manage","recovery:manage","updates:manage","releases:manage","deployments:manage","blueprints:manage","operations:manage","apple:manage","webhooks:manage","logs:read","organization:admin"]}},"group_ids":{"type":"array","items":{"type":"string","format":"uuid"}},"expires_at":{"type":["string","null"],"format":"date-time"}},"required":["name","scopes"]},"examples":{"example1":{"value":{"name":"Integration","scopes":["devices:read"]}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"id":{"type":"string","format":"uuid"},"token":{"type":"string"}},"required":["id","token"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/service-accounts/audit:
+    get:
+      operationId: "serviceAudit"
+      summary: "密钥变更历史"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/service-accounts/{account_id}/rotate:
+    post:
+      operationId: "rotateServiceAccount"
+      summary: "轮换 API 密钥"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"account_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"id":{"type":"string","format":"uuid"},"token":{"type":"string"}},"required":["id","token"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/service-accounts/{account_id}/revoke:
+    post:
+      operationId: "revokeServiceAccount"
+      summary: "撤销 API 密钥"
+      description: "organization:admin"
+      x-llvik-scope: "organization:admin"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"account_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/webhooks:
+    get:
+      operationId: "subscriptions"
+      summary: "事件订阅列表"
+      description: "webhooks:manage"
+      x-llvik-scope: "webhooks:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"subscriptions":{"type":"array","items":{"type":"object","additionalProperties":true,"properties":{"id":{"type":"string","format":"uuid"},"endpoint":{"type":"string"},"group_id":{"type":["string","null"]},"event_types":{"type":"array","items":{"type":"string"}},"created_at":{"type":"string"},"challenge_expires_at":{"type":["string","null"]},"verified_at":{"type":["string","null"]},"disabled_at":{"type":["string","null"]}},"required":["id","endpoint","group_id","event_types","created_at","challenge_expires_at","verified_at","disabled_at"]}},"groups":{"type":"array","items":{"type":"object","additionalProperties":true,"properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string"}},"required":["id","name"]}},"next_cursor":{"type":["string","null"]}},"required":["subscriptions","groups","next_cursor"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+    post:
+      operationId: "createSubscription"
+      summary: "创建事件订阅"
+      description: "webhooks:manage"
+      x-llvik-scope: "webhooks:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      requestBody: {"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"endpoint":{"type":"string"},"event_types":{"type":"array","items":{"type":"string","enum":["device.enrolled","deployment.finished","alert.opened","alert.resolved"]}},"group_id":{"type":"string","format":"uuid"}},"required":["endpoint","event_types"]},"examples":{"example1":{"value":{"endpoint":"https://example.org/events","event_types":["device.enrolled"]}}}}}}
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"id":{"type":"string","format":"uuid"},"challenge":{"type":"string"},"signing_secret":{"type":"string"}},"required":["id","challenge","signing_secret"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/webhooks/{subscription_id}/verify:
+    post:
+      operationId: "verifySubscription"
+      summary: "验证接收地址"
+      description: "webhooks:manage"
+      x-llvik-scope: "webhooks:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"subscription_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"verified":{"type":"boolean"}},"required":["verified"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/webhooks/{subscription_id}/disable:
+    post:
+      operationId: "disableSubscription"
+      summary: "停用事件订阅"
+      description: "webhooks:manage"
+      x-llvik-scope: "webhooks:manage"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"path","name":"subscription_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/api-logs:
+    get:
+      operationId: "apiLogs"
+      summary: "查询请求日志"
+      description: "logs:read"
+      x-llvik-scope: "logs:read"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}},{"in":"query","name":"cursor","required":false,"schema":{"type":"string"}},{"in":"query","name":"search","required":false,"schema":{"type":"string"}},{"in":"query","name":"status","required":false,"schema":{"type":"string"}},{"in":"query","name":"method","required":false,"schema":{"type":"string"}},{"in":"query","name":"source","required":false,"schema":{"type":"string"}},{"in":"query","name":"since","required":false,"schema":{"type":"string"}},{"in":"query","name":"until","required":false,"schema":{"type":"string"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"items":{"type":"array","items":{"type":"object","additionalProperties":true,"properties":{"request_id":{"type":"string","format":"uuid"},"method":{"type":"string"},"operation":{"type":"string"},"route":{"type":["string","null"]},"resource_id":{"type":["string","null"]},"actor_id":{"type":["string","null"]},"account_id":{"type":["string","null"]},"account_name":{"type":["string","null"]},"status":{"type":["integer","null"]},"duration_ms":{"type":["integer","null"]},"occurred_at":{"type":"string"},"source":{"type":"string","enum":["studio","service"]}},"required":["request_id","method","operation","route","resource_id","actor_id","account_id","account_name","status","duration_ms","occurred_at","source"]}},"next_cursor":{"type":["string","null"]}},"required":["items","next_cursor"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  /v1/organizations/{organization_id}/api-catalog:
+    get:
+      operationId: "apiCatalog"
+      summary: "管理 API 目录与调试模板"
+      description: "logs:read"
+      x-llvik-scope: "logs:read"
+      parameters: [{"in":"path","name":"organization_id","required":true,"schema":{"type":"string","format":"uuid"}}]
+      responses: {"2XX":{"description":"操作成功或已受理。异步任务须继续查询执行结果。","content":{"application/json":{"schema":{"type":"object","additionalProperties":true,"properties":{"items":{"type":"array","items":{"type":"object","additionalProperties":true,"properties":{"method":{"type":"string"},"path":{"type":"string"},"operation":{"type":"string"},"name":{"type":"string"},"scope":{"type":"string"},"actions":{"type":"string"},"note":{"type":"string"},"legacy":{"type":"boolean"},"header":{"type":"string"},"query":{"type":"string"},"media":{"type":"string"},"body":{"type":"object","additionalProperties":true},"examples":{"type":"array","items":{"type":"object","additionalProperties":true}}},"required":["method","path","operation","name","scope"]}}},"required":["items"]}}}},"default":{"description":"请求失败，使用响应头 X-Request-ID 查询日志。","content":{"application/json":{"schema":{"type":"object","properties":{"error":{"type":"string"},"request_id":{"type":"string","format":"uuid"}},"additionalProperties":true}}}}}
+  # END generated management paths
+webhooks:
+  device.enrolled:
+    post:
+      operationId: onDeviceEnrolled
+      summary: 本轮设备首次建立 MDM 命令通道
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/WebhookSignature'
+        - $ref: '#/components/parameters/WebhookTimestamp'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Event'
+                - type: object
+                  properties:
+                    type:
+                      const: device.enrolled
+                    status:
+                      const: managed
+      responses:
+        '2XX':
+          description: 订阅方已接收，事件重投沿用原 event_id
+  deployment.finished:
+    post:
+      operationId: onDeploymentFinished
+      summary: 部署的全部目标设备进入终态
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/WebhookSignature'
+        - $ref: '#/components/parameters/WebhookTimestamp'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Event'
+                - type: object
+                  required: [summary]
+                  properties:
+                    type:
+                      const: deployment.finished
+                    status:
+                      const: finished
+                    summary:
+                      $ref: '#/components/schemas/DeploymentSummary'
+      responses:
+        '2XX':
+          description: 订阅方已接收，事件重投沿用原 event_id
+  alert.opened:
+    post:
+      operationId: onAlertOpened
+      summary: 设备满足告警规则
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/WebhookSignature'
+        - $ref: '#/components/parameters/WebhookTimestamp'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Event'
+                - type: object
+                  required: [alert_id, rule_id, condition]
+                  properties:
+                    alert_id:
+                      $ref: '#/components/schemas/Id'
+                    rule_id:
+                      $ref: '#/components/schemas/Id'
+                    condition:
+                      type: string
+                      enum: [offline, channel, unmanaged, policy, failure]
+                    type:
+                      const: alert.opened
+                    status:
+                      const: open
+      responses:
+        '2XX':
+          description: 订阅方已接收，事件重投沿用原 event_id
+  alert.resolved:
+    post:
+      operationId: onAlertResolved
+      summary: 设备告警恢复或规则不再匹配
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/WebhookSignature'
+        - $ref: '#/components/parameters/WebhookTimestamp'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Event'
+                - type: object
+                  required: [alert_id, rule_id, condition]
+                  properties:
+                    alert_id:
+                      $ref: '#/components/schemas/Id'
+                    rule_id:
+                      $ref: '#/components/schemas/Id'
+                    condition:
+                      type: string
+                      enum: [offline, channel, unmanaged, policy, failure]
+                    type:
+                      const: alert.resolved
+                    status:
+                      const: resolved
+      responses:
+        '2XX':
+          description: 订阅方已接收，事件重投沿用原 event_id
+components:
+  securitySchemes:
+    ServiceAccountToken:
+      type: http
+      scheme: bearer
+      description: Studio 签发的服务账号凭据，绑定租户和区域。
+  parameters:
+    Cursor:
+      name: cursor
+      in: query
+      description: 直接使用上一页返回的 next_cursor。请求第一页时省略。
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    DeviceId:
+      name: device_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    DeploymentId:
+      name: deployment_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    WebhookSignature:
+      name: X-Llvik-Signature
+      in: header
+      required: true
+      schema:
+        type: string
+    WebhookTimestamp:
+      name: X-Llvik-Timestamp
+      in: header
+      required: true
+      schema:
+        type: string
+  responses:
+    Error:
+      description: 请求未成功
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    PublishedVersions:
+      description: 已发布、可用于提交部署的版本清单
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/CursorPage'
+              - type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PublishedVersion'
+  schemas:
+    Id:
+      type: string
+      format: uuid
+    CursorPage:
+      type: object
+      required: [next_cursor]
+      properties:
+        next_cursor:
+          type: [string, 'null']
+          description: 下一页游标，列表结束时为空值。
+    EnrollmentStatus:
+      type: string
+      enum: [awaiting_mdm, managed, unenrolled]
+    Device:
+      type: object
+      required:
+        [
+          device_id,
+          serial_number,
+          model,
+          os_version,
+          enrollment_status,
+          last_check_in_at,
+        ]
+      properties:
+        device_id:
+          $ref: '#/components/schemas/Id'
+        serial_number:
+          type: string
+        model:
+          type: [string, 'null']
+        os_version:
+          type: [string, 'null']
+        enrollment_status:
+          $ref: '#/components/schemas/EnrollmentStatus'
+        last_check_in_at:
+          type: [string, 'null']
+          format: date-time
+    DeviceRecovery:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          tenant_id,
+          device_id,
+          serial_number,
+          observed_at,
+          enrollment_id,
+          enrollment_status,
+          auto_advance,
+          setup_block,
+          execution,
+        ]
+      properties:
+        tenant_id:
+          $ref: '#/components/schemas/Id'
+        device_id:
+          $ref: '#/components/schemas/Id'
+        serial_number:
+          type: string
+        observed_at:
+          type: string
+          format: date-time
+        enrollment_id:
+          type: [string, 'null']
+          format: uuid
+        enrollment_status:
+          $ref: '#/components/schemas/EnrollmentStatus'
+        auto_advance:
+          type: boolean
+          description: 当前注册实际使用的 ADE 模板是否配置自动设置。不能据此推断下一次的分配。
+        setup_block:
+          type: [string, 'null']
+          description: 自动设置仍缺失的受管管理员或 Bootstrap Token 证据。未使用自动设置时为空。
+        execution:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/RecoveryExecution'
+    RecoveryExecution:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          state,
+          source_enrollment_id,
+          successor_enrollment_id,
+          restore_state,
+          blocker,
+          ready_at,
+        ]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        state:
+          type: string
+          enum:
+            [
+              queued,
+              dispatched,
+              awaiting_reenrollment,
+              stopped,
+              failed,
+              manual_review,
+              blocked,
+              reenrolled,
+            ]
+        source_enrollment_id:
+          $ref: '#/components/schemas/Id'
+        successor_enrollment_id:
+          type: [string, 'null']
+          format: uuid
+        restore_state:
+          type: [string, 'null']
+          enum:
+            [waiting_for_successor, restoring, blocked, delivery_ready, null]
+        blocker:
+          type: [string, 'null']
+          description: 只返回阻塞原因代码。激活锁、FileVault、平台访问及租约隔离需分别核验。
+        ready_at:
+          type: [string, 'null']
+          format: date-time
+          description: 当前恢复仍可确认时的时间。证据失效后返回空值。
+    PublishedVersion:
+      type: object
+      required: [version_id, name, version]
+      properties:
+        version_id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        version:
+          type: string
+    CreateDeployment:
+      type: object
+      required: [version_id, target]
+      properties:
+        version_id:
+          $ref: '#/components/schemas/Id'
+        target:
+          oneOf:
+            - type: object
+              required: [device_ids]
+              additionalProperties: false
+              properties:
+                device_ids:
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items:
+                    $ref: '#/components/schemas/Id'
+            - type: object
+              required: [device_group_id]
+              additionalProperties: false
+              properties:
+                device_group_id:
+                  $ref: '#/components/schemas/Id'
+    Deployment:
+      type: object
+      required: [deployment_id, version_id, status, created_at, summary]
+      properties:
+        deployment_id:
+          $ref: '#/components/schemas/Id'
+        version_id:
+          $ref: '#/components/schemas/Id'
+        status:
+          description: 所有目标设备进入终态且部署完成后为 finished
+          type: string
+          enum: [accepted, running, finished]
+        created_at:
+          type: string
+          format: date-time
+        finished_at:
+          description: 整项部署的完成时间，待完成时为 null
+          type: [string, 'null']
+          format: date-time
+        summary:
+          $ref: '#/components/schemas/DeploymentSummary'
+    DeploymentSummary:
+      type: object
+      required: [pending, verified, failed, expired]
+      properties:
+        pending:
+          type: integer
+          minimum: 0
+        verified:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        expired:
+          type: integer
+          minimum: 0
+    DeploymentDevice:
+      type: object
+      required: [device_id, command_status, verification_status, updated_at]
+      properties:
+        device_id:
+          $ref: '#/components/schemas/Id'
+        command_status:
+          type: [string, 'null']
+          enum:
+            [waiting, dispatched, deferred, acknowledged, failed, expired, null]
+        verification_status:
+          type: string
+          enum: [pending, verified, failed, expired]
+        updated_at:
+          type: string
+          format: date-time
+        failure:
+          type: [object, 'null']
+          required: [stage, reason]
+          properties:
+            stage:
+              type: string
+            reason:
+              type: string
+    Event:
+      type: object
+      required: [event_id, type, object_id, status, occurred_at]
+      properties:
+        event_id:
+          $ref: '#/components/schemas/Id'
+        type:
+          type: string
+          enum:
+            [device.enrolled, deployment.finished, alert.opened, alert.resolved]
+        object_id:
+          $ref: '#/components/schemas/Id'
+        status:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+    ApiError:
+      type: object
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        request_id:
+          $ref: '#/components/schemas/Id'

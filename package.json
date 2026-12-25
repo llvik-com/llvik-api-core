@@ -1,0 +1,62 @@
+{
+  "name": "@llvik/api-core",
+  "version": "0.1.0",
+  "description": "OpenAPI types, operation paths and media types for the Llvik Mac management API.",
+  "keywords": [
+    "llvik",
+    "macos",
+    "mdm",
+    "ddm",
+    "openapi",
+    "typescript"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/llvik-com/llvik-api-core.git"
+  },
+  "homepage": "https://github.com/llvik-com/llvik-api-core#readme",
+  "bugs": {
+    "url": "https://github.com/llvik-com/llvik-api-core/issues"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./openapi.yaml": "./openapi.yaml"
+  },
+  "files": [
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/media.js",
+    "dist/media.d.ts",
+    "dist/schema.d.ts",
+    "openapi.yaml"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "check:generated": "node scripts/generate.mjs --check",
+    "build": "tsc -p tsconfig.json && node scripts/copy-schema.mjs",
+    "typecheck": "tsc --noEmit -p test/tsconfig.json",
+    "test": "npm run check:generated && npm run build && npm run typecheck && node --test test/*.test.mjs",
+    "prepack": "npm run check:generated && npm run build",
+    "check:package": "node scripts/check-package.mjs"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.10.1",
+    "typescript": "5.9.3",
+    "yaml": "^2.8.2"
+  }
+}
